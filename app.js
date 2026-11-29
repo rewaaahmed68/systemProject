@@ -1,82 +1,80 @@
-/* =========================================================
-   OUT OF SCOPE (per SRS — intentionally NOT implemented):
-   ❌ Online payment processing
-   ❌ Database implementation (localStorage only)
-   ❌ Academic advisor approval
-   ❌ Online examination system
-   ========================================================= */
+// =======================================================
+// 1. الإعدادات الأساسية والمتغيرات العامة
+// =======================================================
+const DB_KEY = 'scrs_db_v1';
+const SESSION_KEY = 'scrs_session';
+const SESSION_TIMEOUT = 15 * 60 * 1000; // 15 دقيقة
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Saturday'];
 
-/* =========================================================
-   NFR 5: MAINTAINABILITY — Central config + version
-   ========================================================= */
-const CONFIG = Object.freeze({
-  APP_VERSION: '1.0.0',
-  DB_KEY: 'scrs_db_v1',
-  SESSION_KEY: 'scrs_session',
-  LAST_ID_KEY: 'scrs_last_id',
-  AUTH_MSG_KEY: 'scrs_auth_msg',
-  SESSION_TIMEOUT_MS: 15 * 60 * 1000,
-  SESSION_CHECK_MS: 30 * 1000,
-  PERFORMANCE_BUDGET_MS: 3000,
-  DAYS: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Saturday']
-});
-
-const DAYS = CONFIG.DAYS;
-
-/* NFR 2: start perf timer */
-const _pageStartTime = performance.now();
-
+const pageLoadStartTime = performance.now();
 let db = null;
 
-/* =========================================================
-   Utils
-   ========================================================= */
-function esc(str) {
-  if (str == null) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+// =======================================================
+// 2. دوال مساعدة (Helpers)
+// =======================================================
+function timeToMinutes(timeStr) {
+  const parts = timeStr.split(':');
+  return Number(parts[0]) * 60 + Number(parts[1]);
 }
 
-const $ = sel => document.querySelector(sel);
-const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
-const overlaps = (a, b) => a.day === b.day && toMin(a.start) < toMin(b.end) && toMin(b.start) < toMin(a.end);
-const courseByCode = code => db.courses.find(c => c.code === code);
-const sectionById = id => db.sections.find(s => s.id === id);
-const currentStudent = () => db.students.find(s => s.id === getSession()?.id);
-const enrolledCount = sid => db.registrations.filter(r => r.sectionId === sid).length;
-const studentRegs = sid => db.registrations.filter(r => r.studentId === sid);
-const studentCredits = sid => studentRegs(sid).reduce((sum, r) => sum + (courseByCode(r.courseCode)?.credits || 0), 0);
+function isTimeOverlap(sec1, sec2) {
+  if (sec1.day !== sec2.day) return false;
+  const start1 = timeToMinutes(sec1.start);
+  const end1 = timeToMinutes(sec1.end);
+  const start2 = timeToMinutes(sec2.start);
+  const end2 = timeToMinutes(sec2.end);
+  return start1 < end2 && start2 < end1;
+}
 
-/* =========================================================
-   Database layer
-   ========================================================= */
-function seed() {
+function getCourseByCode(code) { return db.courses.find(c => c.code === code); }
+function getSectionById(id) { return db.sections.find(s => s.id === id); }
+function getCurrentStudent() { 
+  const session = getSession();
+  return session ? db.students.find(s => s.id === session.id) : null; 
+}
+
+function getEnrolledCount(sectionId) {
+  return db.registrations.filter(r => r.sectionId === sectionId).length;
+}
+
+function getStudentRegs(studentId) {
+  return db.registrations.filter(r => r.studentId === studentId);
+}
+
+function getStudentCredits(studentId) {
+  let total = 0;
+  const regs = getStudentRegs(studentId);
+  for (let i = 0; i < regs.length; i++) {
+    const course = getCourseByCode(regs[i].courseCode);
+    if (course) total += course.credits;
+  }
+  return total;
+}
+
+// =======================================================
+// 3. الداتا بيز (التخزين المحلي)
+// =======================================================
+function getDefaultData() {
   return {
-    admins: [
-      { username: 'admin', password: 'admin123' }
-    ],
+    admins: [{ username: 'admin', password: 'admin123' }],
     students: [
-      { id: '2021001', name: 'Sara Ahmed',  password: '1234', paid: true,  maxCredits: 18, completed: ['CS101'] },
+      { id: '2021001', name: 'Sara Ahmed', password: '1234', paid: true, maxCredits: 18, completed: ['CS101'] },
       { id: '2021002', name: 'Omar Khaled', password: '1234', paid: false, maxCredits: 12, completed: [] },
-      { id: '2021003', name: 'Mona Adel',   password: '1234', paid: true,  maxCredits: 18, completed: [] }
+      { id: '2021003', name: 'Mona Adel', password: '1234', paid: true, maxCredits: 18, completed: [] }
     ],
     courses: [
-      { code: 'CS101', name: 'Introduction to Programming', credits: 3, prereq: null    },
-      { code: 'CS201', name: 'Data Structures',             credits: 4, prereq: 'CS101' },
-      { code: 'MA101', name: 'Calculus I',                  credits: 3, prereq: null    },
-      { code: 'EN101', name: 'English Composition',         credits: 2, prereq: null    },
-      { code: 'CS301', name: 'Database Systems',            credits: 3, prereq: 'CS201' }
+      { code: 'CS101', name: 'Introduction to Programming', credits: 3, prereq: null },
+      { code: 'CS201', name: 'Data Structures', credits: 4, prereq: 'CS101' },
+      { code: 'MA101', name: 'Calculus I', credits: 3, prereq: null },
+      { code: 'EN101', name: 'English Composition', credits: 2, prereq: null },
+      { code: 'CS301', name: 'Database Systems', credits: 3, prereq: 'CS201' }
     ],
     sections: [
-      { id: 'SEC-1', courseCode: 'CS101', day: 'Monday',    start: '09:00', end: '10:30', room: 'A101', capacity: 30 },
-      { id: 'SEC-2', courseCode: 'CS101', day: 'Tuesday',   start: '11:00', end: '12:30', room: 'A102', capacity: 1  },
-      { id: 'SEC-3', courseCode: 'CS201', day: 'Tuesday',   start: '11:00', end: '12:30', room: 'B203', capacity: 25 },
-      { id: 'SEC-4', courseCode: 'MA101', day: 'Sunday',    start: '08:00', end: '09:30', room: 'C105', capacity: 40 },
-      { id: 'SEC-5', courseCode: 'EN101', day: 'Monday',    start: '11:00', end: '12:00', room: 'D110', capacity: 35 },
+      { id: 'SEC-1', courseCode: 'CS101', day: 'Monday', start: '09:00', end: '10:30', room: 'A101', capacity: 30 },
+      { id: 'SEC-2', courseCode: 'CS101', day: 'Tuesday', start: '11:00', end: '12:30', room: 'A102', capacity: 1 },
+      { id: 'SEC-3', courseCode: 'CS201', day: 'Tuesday', start: '11:00', end: '12:30', room: 'B203', capacity: 25 },
+      { id: 'SEC-4', courseCode: 'MA101', day: 'Sunday', start: '08:00', end: '09:30', room: 'C105', capacity: 40 },
+      { id: 'SEC-5', courseCode: 'EN101', day: 'Monday', start: '11:00', end: '12:00', room: 'D110', capacity: 35 },
       { id: 'SEC-6', courseCode: 'CS301', day: 'Wednesday', start: '10:00', end: '11:30', room: 'B210', capacity: 20 }
     ],
     registrations: [
@@ -87,882 +85,819 @@ function seed() {
 }
 
 function loadDB() {
-  try { db = JSON.parse(localStorage.getItem(CONFIG.DB_KEY)); } catch (e) { db = null; }
-  if (!db || !db.courses) { db = seed(); saveDB(); return; }
-
-  // Migration: old db.admin → db.admins
-  if (db.admin && !db.admins) {
-    db.admins = [{ username: db.admin.username, password: db.admin.password }];
-    delete db.admin;
-    saveDB();
-  }
-  if (!Array.isArray(db.admins) || db.admins.length === 0) {
-    db.admins = [{ username: 'admin', password: 'admin123' }];
+  const savedData = localStorage.getItem(DB_KEY);
+  if (savedData) {
+    db = JSON.parse(savedData);
+  } else {
+    db = getDefaultData();
     saveDB();
   }
 }
-function saveDB() { localStorage.setItem(CONFIG.DB_KEY, JSON.stringify(db)); }
 
-/* =========================================================
-   NFR 4: SECURITY — session with activity tracking
-   ========================================================= */
+function saveDB() {
+  localStorage.setItem(DB_KEY, JSON.stringify(db));
+}
+
+// =======================================================
+// 4. إدارة الجلسة (Session)
+// =======================================================
 function getSession() {
-  try { return JSON.parse(sessionStorage.getItem(CONFIG.SESSION_KEY)); }
-  catch (e) { return null; }
-}
-
-function setSession(s) {
-  sessionStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify({ ...s, lastActivity: Date.now() }));
-}
-
-function touchSession() {
-  const raw = sessionStorage.getItem(CONFIG.SESSION_KEY);
-  if (!raw) return;
-  try {
-    const s = JSON.parse(raw);
-    s.lastActivity = Date.now();
-    sessionStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify(s));
-  } catch (e) {}
-}
-
-function clearSession() { sessionStorage.removeItem(CONFIG.SESSION_KEY); }
-
-function isSessionExpired() {
-  const s = getSession();
-  if (!s || !s.lastActivity) return false;
-  return Date.now() - s.lastActivity > CONFIG.SESSION_TIMEOUT_MS;
-}
-
-function requireRole(role) {
-  const s = getSession();
-  if (!s) { window.location.replace('index.html'); return null; }
-
-  if (isSessionExpired()) {
-    clearSession();
-    sessionStorage.setItem(CONFIG.AUTH_MSG_KEY, 'Your session expired. Please login again.');
-    window.location.replace('index.html');
+  const s = sessionStorage.getItem(SESSION_KEY);
+  if (!s) return null;
+  const sessionData = JSON.parse(s);
+  if (Date.now() - sessionData.lastActivity > SESSION_TIMEOUT) {
+    sessionStorage.removeItem(SESSION_KEY);
     return null;
   }
+  return sessionData;
+}
 
-  if (s.role !== role) {
-    window.location.replace(s.role === 'student' ? 'student-courses.html' : 'admin-courses.html');
+function saveSession(role, id) {
+  const session = { role: role, id: id, lastActivity: Date.now() };
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+function updateSessionActivity() {
+  const session = getSession();
+  if (session) {
+    session.lastActivity = Date.now();
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  }
+}
+
+['click', 'keydown', 'mousemove', 'scroll'].forEach(function(event) {
+  document.addEventListener(event, updateSessionActivity);
+});
+
+function checkAccess(requiredRole) {
+  const session = getSession();
+  if (!session) {
+    window.location.href = 'index.html';
     return null;
   }
-
-  touchSession();
-  return s;
-}
-
-function setupSessionGuards() {
-  ['click', 'keydown', 'mousemove', 'scroll', 'touchstart'].forEach(evt => {
-    document.addEventListener(evt, touchSession, { passive: true });
-  });
-
-  setInterval(() => {
-    if (isSessionExpired()) {
-      clearSession();
-      sessionStorage.setItem(CONFIG.AUTH_MSG_KEY, 'Your session expired due to inactivity.');
-      window.location.replace('index.html');
-    }
-  }, CONFIG.SESSION_CHECK_MS);
-}
-
-/* =========================================================
-   NFR 3: COMPATIBILITY
-   ========================================================= */
-function checkCompatibility() {
-  const tests = {
-    localStorage: () => { try { localStorage.setItem('_t','1'); localStorage.removeItem('_t'); return true; } catch(e) { return false; } },
-    sessionStorage: () => { try { sessionStorage.setItem('_t','1'); sessionStorage.removeItem('_t'); return true; } catch(e) { return false; } },
-    querySelector: () => typeof document.querySelector === 'function',
-    addEventListener: () => typeof window.addEventListener === 'function',
-    JSON: () => typeof JSON !== 'undefined' && typeof JSON.parse === 'function',
-    Promise: () => typeof Promise === 'function',
-    performanceNow: () => typeof performance !== 'undefined' && typeof performance.now === 'function'
-  };
-
-  const missing = Object.entries(tests)
-    .filter(([, fn]) => { try { return !fn(); } catch (e) { return true; } })
-    .map(([name]) => name);
-
-  if (missing.length) {
-    document.body.innerHTML = `
-      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;
-                  background:#fee2e2;padding:20px;font-family:'Segoe UI',sans-serif">
-        <div style="background:#fff;padding:32px;border-radius:16px;max-width:520px;text-align:center;
-                    box-shadow:0 20px 45px rgba(0,0,0,.15)">
-          <h1 style="color:#b91c1c;margin-bottom:12px">⚠️ Browser Not Supported</h1>
-          <p style="color:#64748b;margin-bottom:16px">Your browser is missing required features:</p>
-          <p style="background:#fef2f2;padding:12px;border-radius:8px;color:#b91c1c;font-weight:600;
-                    word-break:break-word">${esc(missing.join(', '))}</p>
-          <p style="color:#64748b;margin-top:16px;font-size:14px">
-            Please use a modern browser such as
-            <b>Google Chrome</b>, <b>Mozilla Firefox</b>, or <b>Microsoft Edge</b>.
-          </p>
-        </div>
-      </div>`;
-    return false;
+  if (session.role !== requiredRole) {
+    window.location.href = session.role === 'student' ? 'student-courses.html' : 'admin-courses.html';
+    return null;
   }
-  return true;
+  return session;
 }
 
-/* =========================================================
-   NFR 2 & 5: Footer + performance indicator
-   ========================================================= */
-function injectFooter() {
+// =======================================================
+// 5. التذييل (Footer) والأداء
+// =======================================================
+function setupFooter() {
   const footer = document.createElement('footer');
   footer.className = 'app-footer';
   footer.innerHTML = `
-    <span id="perfIndicator" aria-live="polite">Loading…</span>
-    <span> • v${esc(CONFIG.APP_VERSION)} • Student Course Registration System</span>
+    <span id="perfIndicator">Loading...</span>
+    <span> • v1.0.0 • Student Course Registration</span>
   `;
   document.body.appendChild(footer);
 }
 
 function reportPerformance() {
-  const elapsed = Math.round(performance.now() - _pageStartTime);
-  const passed = elapsed < CONFIG.PERFORMANCE_BUDGET_MS;
+  const timeTaken = Math.round(performance.now() - pageLoadStartTime);
+  const passed = timeTaken < 3000;
   const indicator = document.getElementById('perfIndicator');
+  
   if (indicator) {
-    indicator.textContent = `Loaded in ${elapsed}ms ${passed ? '✓' : '⚠ (exceeds 3s budget)'}`;
+    indicator.textContent = `Loaded in ${timeTaken}ms ${passed ? '✓' : '⚠'}`;
     indicator.style.color = passed ? '#15803d' : '#b91c1c';
   }
-  console.log(
-    `%c[Performance] Page loaded in ${elapsed}ms — budget ${CONFIG.PERFORMANCE_BUDGET_MS}ms ${passed ? '✓ PASS' : '⚠ FAIL'}`,
-    `color:${passed ? 'green' : 'red'};font-weight:bold;font-size:12px`
-  );
 }
 
-/* =========================================================
-   Toast
-   ========================================================= */
-let toastTimer = null;
-function toast(msg, type = 'success') {
-  const el = $('#toast');
-  if (!el) return;
-  el.textContent = msg;
-  el.className = 'show ' + type;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = ''; }, 3500);
-}
-
-/* =========================================================
-   Registration validation (Req 6,7,11,12,13)
-   ========================================================= */
-function validateRegistration(student, course, section) {
-  if (!student.paid) return { ok: false, msg: '❌ Registration blocked: your tuition fees are unpaid.' };
-  if (db.registrations.some(r => r.studentId === student.id && r.courseCode === course.code))
-    return { ok: false, msg: '❌ You are already registered in this course.' };
-  if (enrolledCount(section.id) >= section.capacity)
-    return { ok: false, msg: '❌ This section is full. Please choose another section.' };
-  if (course.prereq && !student.completed.includes(course.prereq))
-    return { ok: false, msg: `❌ Prerequisite not met: you must complete ${course.prereq} first.` };
-  if (studentCredits(student.id) + course.credits > student.maxCredits)
-    return { ok: false, msg: `❌ Credit limit exceeded. Maximum allowed is ${student.maxCredits} credit hours.` };
-  const mySections = studentRegs(student.id).map(r => sectionById(r.sectionId)).filter(Boolean);
-  if (mySections.some(s => overlaps(s, section)))
-    return { ok: false, msg: '❌ Schedule conflict with another registered section.' };
-  return { ok: true, msg: '✅ Registration confirmed!' };
-}
-
-/* =========================================================
-   Shell (top bar + logout) — Req 1/15
-   ========================================================= */
-function setupShell(role) {
-  const who = $('#whoami');
-  if (who) {
-    const st = role === 'student' ? currentStudent() : null;
-    who.textContent = st ? `${st.name} — ${st.id}` : 'Administrator';
+// =======================================================
+// 6. شريط التنقل العلوي (Topbar)
+// =======================================================
+function setupTopBar(role) {
+  const whoami = document.getElementById('whoami');
+  if (whoami) {
+    if (role === 'student') {
+      const student = getCurrentStudent();
+      whoami.textContent = student.name + ' — ' + student.id;
+    } else {
+      whoami.textContent = 'Administrator';
+    }
   }
-  const logout = $('#logoutBtn');
-  if (logout) logout.onclick = () => {
-    if (!confirm('Logout?')) return;
-    clearSession();
-    window.location.replace('index.html');
-  };
+
+  const logoutBtn = document.getElementById('logoutBtn');
+  if (logoutBtn) {
+    logoutBtn.onclick = function() {
+      if (confirm('Are you sure you want to logout?')) {
+        sessionStorage.removeItem(SESSION_KEY);
+        window.location.href = 'index.html';
+      }
+    };
+  }
 }
 
-/* =========================================================
-   Sign In — Req 1/15
-   ========================================================= */
+// =======================================================
+// 7. تسجيل الدخول والتسجيل
+// =======================================================
 function initLogin() {
-  let role = 'student';
+  let currentRole = 'student';
 
-  document.querySelectorAll('.role-tab').forEach(btn => {
-    btn.onclick = () => {
-      role = btn.dataset.role;
-      document.querySelectorAll('.role-tab').forEach(b => b.classList.toggle('active', b === btn));
-      $('#loginHint').textContent = role === 'student'
-        ? 'Demo → 2021001 / 1234 (paid)  |  2021002 / 1234 (unpaid)'
-        : 'Demo → admin / admin123';
+  const tabs = document.querySelectorAll('.role-tab');
+  tabs.forEach(function(tab) {
+    tab.onclick = function() {
+      currentRole = this.getAttribute('data-role');
+      tabs.forEach(t => t.classList.remove('active'));
+      this.classList.add('active');
+      
+      const hint = document.getElementById('loginHint');
+      hint.textContent = currentRole === 'student' ? 'Demo: 2021001 / 1234' : 'Demo: admin / admin123';
     };
   });
 
-  const s = getSession();
-  if (s && !isSessionExpired()) {
-    window.location.replace(s.role === 'student' ? 'student-courses.html' : 'admin-courses.html');
-    return;
-  }
+  const loginForm = document.getElementById('loginForm');
+  if (!loginForm) return;
 
-  const authMsg = sessionStorage.getItem(CONFIG.AUTH_MSG_KEY);
-  if (authMsg) {
-    sessionStorage.removeItem(CONFIG.AUTH_MSG_KEY);
-    setTimeout(() => toast('🔒 ' + authMsg, 'error'), 300);
-  }
-
-  const lastId = sessionStorage.getItem(CONFIG.LAST_ID_KEY);
-  if (lastId) {
-    $('#loginId').value = lastId;
-    sessionStorage.removeItem(CONFIG.LAST_ID_KEY);
-    $('#loginPass').focus();
-  }
-
-  $('#loginForm').onsubmit = e => {
+  loginForm.onsubmit = function(e) {
     e.preventDefault();
-    const id = $('#loginId').value.trim();
-    const pass = $('#loginPass').value;
+    const id = document.getElementById('loginId').value.trim();
+    const pass = document.getElementById('loginPass').value;
 
-    if (role === 'student') {
-      const st = db.students.find(x => x.id === id && x.password === pass);
-      if (!st) return toast('❌ Invalid student ID or password.', 'error');
-      setSession({ role: 'student', id: st.id });
-      window.location.replace('student-courses.html');
+    if (currentRole === 'student') {
+      const student = db.students.find(s => s.id === id && s.password === pass);
+      if (student) {
+        saveSession('student', student.id);
+        window.location.href = 'student-courses.html';
+      } else {
+        alert('❌ Invalid student ID or password.');
+      }
     } else {
       const admin = db.admins.find(a => a.username === id && a.password === pass);
-      if (!admin) return toast('❌ Invalid administrator credentials.', 'error');
-      setSession({ role: 'admin', id: admin.username });
-      window.location.replace('admin-courses.html');
+      if (admin) {
+        saveSession('admin', admin.username);
+        window.location.href = 'admin-courses.html';
+      } else {
+        alert('❌ Invalid admin credentials.');
+      }
     }
   };
 }
 
-/* =========================================================
-   Sign Up
-   ========================================================= */
 function initRegister() {
-  const s = getSession();
-  if (s && !isSessionExpired()) {
-    window.location.replace(s.role === 'student' ? 'student-courses.html' : 'admin-courses.html');
-    return;
-  }
+  const regForm = document.getElementById('registerForm');
+  if (!regForm) return;
 
-  $('#registerForm').onsubmit = e => {
+  regForm.onsubmit = function(e) {
     e.preventDefault();
-    const id    = $('#regId').value.trim();
-    const name  = $('#regName').value.trim();
-    const pass  = $('#regPass').value;
-    const pass2 = $('#regPass2').value;
+    const id = document.getElementById('regId').value.trim();
+    const name = document.getElementById('regName').value.trim();
+    const pass = document.getElementById('regPass').value;
+    const pass2 = document.getElementById('regPass2').value;
 
-    if (!/^\d{5,10}$/.test(id)) return toast('❌ Student ID must be 5–10 digits.', 'error');
-    if (db.students.some(s => s.id === id)) return toast('❌ This Student ID is already registered.', 'error');
-    if (name.length < 3) return toast('❌ Please enter your full name.', 'error');
-    if (pass.length < 4) return toast('❌ Password must be at least 4 characters.', 'error');
-    if (pass !== pass2) return toast('❌ Passwords do not match.', 'error');
+    if (!/^\d{5,10}$/.test(id)) return alert('❌ ID must be 5-10 digits');
+    if (db.students.some(s => s.id === id)) return alert('❌ ID already exists');
+    if (pass !== pass2) return alert('❌ Passwords do not match');
 
     db.students.push({ id, name, password: pass, paid: false, maxCredits: 18, completed: [] });
     saveDB();
-
-    toast('✅ Account created! Redirecting to sign in…', 'success');
-    setTimeout(() => {
-      sessionStorage.setItem(CONFIG.LAST_ID_KEY, id);
-      window.location.replace('index.html');
-    }, 1400);
+    
+    alert('✅ Account created! Redirecting...');
+    setTimeout(function() { window.location.href = 'index.html'; }, 1500);
   };
 }
 
-/* =========================================================
-   Student — Browse Courses (Req 2,3,4,5,14)
-   ========================================================= */
+// =======================================================
+// 8. دوال التحقق من التسجيل
+// =======================================================
+function validateRegistration(student, course, section) {
+  if (!student.paid) return { ok: false, msg: '❌ Registration blocked: unpaid tuition fees.' };
+  
+  const alreadyReg = db.registrations.some(r => r.studentId === student.id && r.courseCode === course.code);
+  if (alreadyReg) return { ok: false, msg: '❌ You are already registered in this course.' };
+
+  if (getEnrolledCount(section.id) >= section.capacity) return { ok: false, msg: '❌ This section is full.' };
+
+  if (course.prereq && !student.completed.includes(course.prereq)) {
+    return { ok: false, msg: '❌ Prerequisite not met: ' + course.prereq };
+  }
+
+  if (getStudentCredits(student.id) + course.credits > student.maxCredits) {
+    return { ok: false, msg: '❌ Credit limit exceeded.' };
+  }
+
+  const myRegs = getStudentRegs(student.id);
+  for (let i = 0; i < myRegs.length; i++) {
+    const mySection = getSectionById(myRegs[i].sectionId);
+    if (mySection && isTimeOverlap(mySection, section)) {
+      return { ok: false, msg: '❌ Schedule conflict with ' + mySection.courseCode };
+    }
+  }
+
+  return { ok: true, msg: '' };
+}
+
+// =======================================================
+// 9. صفحات الطالب
+// =======================================================
 function initStudentCourses() {
-  setupShell('student');
-  let search = '';
+  setupTopBar('student');
+  const courseListDiv = document.getElementById('courseList');
+  const searchInput = document.getElementById('searchInput');
 
-  const render = () => {
-    const q = search.trim().toLowerCase();
-    const list = db.courses.filter(c =>
-      c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q));
+  function renderCourses(keyword) {
+    const search = (keyword || '').toLowerCase();
+    const filteredCourses = db.courses.filter(function(c) {
+      return c.code.toLowerCase().includes(search) || c.name.toLowerCase().includes(search);
+    });
 
-    if (!list.length) {
-      $('#courseList').innerHTML = '<div class="empty">No courses match your search.</div>';
+    if (filteredCourses.length === 0) {
+      courseListDiv.innerHTML = '<div class="empty">No courses found.</div>';
       return;
     }
 
-    $('#courseList').innerHTML = list.map(c => {
-      const sections = db.sections.filter(s => s.courseCode === c.code);
-      const rows = sections.map(s => {
-        const taken = enrolledCount(s.id);
-        const full = taken >= s.capacity;
-        return `<tr>
-          <td><b>${esc(s.id)}</b></td>
-          <td>${esc(s.day)}</td>
-          <td>${esc(s.start)} – ${esc(s.end)}</td>
-          <td>${esc(s.room)}</td>
-          <td>${taken} / ${s.capacity} ${full ? '<span class="badge danger">Full</span>' : '<span class="badge ok">Available</span>'}</td>
-          <td><button class="btn small primary" data-register="${esc(s.id)}">Register</button></td>
-        </tr>`;
-      }).join('') || '<tr><td colspan="6" class="muted">No sections yet.</td></tr>';
+    let html = '';
+    filteredCourses.forEach(function(course) {
+      const courseSections = db.sections.filter(s => s.courseCode === course.code);
+      let sectionsHtml = '';
+      
+      courseSections.forEach(function(sec) {
+        const taken = getEnrolledCount(sec.id);
+        const isFull = taken >= sec.capacity;
+        const badge = isFull ? '<span class="badge danger">Full</span>' : '<span class="badge ok">Available</span>';
+        
+        sectionsHtml += `
+          <tr>
+            <td><b>${sec.id}</b></td>
+            <td>${sec.day}</td>
+            <td>${sec.start} - ${sec.end}</td>
+            <td>${sec.room}</td>
+            <td>${taken}/${sec.capacity} ${badge}</td>
+            <td><button class="btn small primary register-btn" data-id="${sec.id}">Register</button></td>
+          </tr>
+        `;
+      });
 
-      return `<div class="card">
-        <div class="card-head"><div>
-          <h3>${esc(c.code)} — ${esc(c.name)}</h3>
-          <div class="muted small">${c.credits} credits • Prerequisite: <b>${esc(c.prereq || 'None')}</b></div>
-        </div></div>
-        <table class="table">
-          <thead><tr><th>Section</th><th>Day</th><th>Time</th><th>Room</th><th>Seats</th><th>Action</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>`;
-    }).join('');
-
-    document.querySelectorAll('[data-register]').forEach(b => {
-      b.onclick = () => registerSection(b.dataset.register);
+      html += `
+        <div class="card">
+          <div class="card-head">
+            <h3>${course.code} — ${course.name}</h3>
+            <p class="muted small">${course.credits} Credits | Prerequisite: ${course.prereq || 'None'}</p>
+          </div>
+          <table class="table">
+            <thead><tr><th>Section</th><th>Day</th><th>Time</th><th>Room</th><th>Seats</th><th>Action</th></tr></thead>
+            <tbody>${sectionsHtml || '<tr><td colspan="6">No sections</td></tr>'}</tbody>
+          </table>
+        </div>
+      `;
     });
-  };
 
-  const registerSection = sid => {
-    const section = sectionById(sid);
-    const course = courseByCode(section.courseCode);
-    const student = currentStudent();
-    if (!student) return;
+    courseListDiv.innerHTML = html;
 
-    const result = validateRegistration(student, course, section);
-    if (!result.ok) return toast(result.msg, 'error');
+    courseListDiv.querySelectorAll('.register-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const sectionId = this.getAttribute('data-id');
+        registerCourse(sectionId, renderCourses, searchInput.value);
+      };
+    });
+  }
 
-    const ok = confirm(
-      `Confirm Registration?\n\n` +
-      `Course:  ${course.code} — ${course.name}\n` +
-      `Section: ${section.id}\n` +
-      `Day:     ${section.day}\n` +
-      `Time:    ${section.start} – ${section.end}\n` +
-      `Room:    ${section.room}\n` +
-      `Credits: ${course.credits}`
-    );
-    if (!ok) return;
+  if (searchInput) searchInput.oninput = function() { renderCourses(this.value); };
+  renderCourses('');
+}
 
+function registerCourse(sectionId, callback, currentSearch) {
+  const section = getSectionById(sectionId);
+  const course = getCourseByCode(section.courseCode);
+  const student = getCurrentStudent();
+
+  const result = validateRegistration(student, course, section);
+  if (!result.ok) return alert(result.msg);
+
+  const confirmMsg = `Confirm Registration?\n\nCourse: ${course.name}\nSection: ${section.id}\nDay: ${section.day}\nTime: ${section.start} - ${section.end}`;
+  
+  if (confirm(confirmMsg)) {
     db.registrations.push({ studentId: student.id, courseCode: course.code, sectionId: section.id });
     saveDB();
-
-    alert(
-      `✅ Registration Confirmed!\n\n` +
-      `You have been registered in:\n` +
-      `${course.code} — ${course.name}\n` +
-      `Section ${section.id} • ${section.day} ${section.start}–${section.end} • Room ${section.room}\n\n` +
-      `Total registered credits: ${studentCredits(student.id)} / ${student.maxCredits}`
-    );
-    toast(`✅ Registered in ${course.code} (${section.id})`, 'success');
-
-    render();
-  };
-
-  $('#searchInput').oninput = e => { search = e.target.value; render(); };
-  render();
+    alert(`✅ Registered successfully in ${course.code}!`);
+    if (callback) callback(currentSearch);
+  }
 }
 
-/* =========================================================
-   Student — My Courses (Req 8,9)
-   ========================================================= */
 function initStudentMyCourses() {
-  setupShell('student');
-  const st = currentStudent();
-  if (!st) return;
+  setupTopBar('student');
+  const student = getCurrentStudent();
+  const tbody = document.getElementById('myCoursesBody');
+  const creditsSpan = document.getElementById('myCredits');
 
-  $('#myCredits').textContent = `${studentCredits(st.id)} / ${st.maxCredits}`;
+  function renderMyCourses() {
+    const myRegs = getStudentRegs(student.id);
+    let html = '';
 
-  const regs = studentRegs(st.id);
-  $('#myCoursesBody').innerHTML = regs.map(r => {
-    const c = courseByCode(r.courseCode);
-    const s = sectionById(r.sectionId);
-    if (!c || !s) return '';
-    return `<tr>
-      <td><b>${esc(c.code)}</b></td>
-      <td>${esc(c.name)}</td>
-      <td>${c.credits}</td>
-      <td>${esc(s.day)} ${esc(s.start)} – ${esc(s.end)}</td>
-      <td>${esc(s.room)}</td>
-      <td><button class="btn small danger" data-drop="${esc(c.code)}">Drop</button></td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="6" class="muted">No registered courses yet.</td></tr>';
+    myRegs.forEach(function(r) {
+      const course = getCourseByCode(r.courseCode);
+      const section = getSectionById(r.sectionId);
+      html += `
+        <tr>
+          <td><b>${course.code}</b></td>
+          <td>${course.name}</td>
+          <td>${course.credits}</td>
+          <td>${section.day} ${section.start}-${section.end}</td>
+          <td>${section.room}</td>
+          <td><button class="btn small danger drop-btn" data-code="${course.code}">Drop</button></td>
+        </tr>
+      `;
+    });
 
-  document.querySelectorAll('[data-drop]').forEach(b => {
-    b.onclick = () => {
-      if (!confirm(`Drop ${b.dataset.drop}?`)) return;
-      db.registrations = db.registrations.filter(
-        r => !(r.studentId === st.id && r.courseCode === b.dataset.drop)
-      );
-      saveDB();
-      toast('✅ Course dropped.', 'success');
-      initStudentMyCourses();
-    };
-  });
+    tbody.innerHTML = html || '<tr><td colspan="6" class="muted">No courses registered.</td></tr>';
+    if (creditsSpan) creditsSpan.textContent = getStudentCredits(student.id) + ' / ' + student.maxCredits;
+
+    tbody.querySelectorAll('.drop-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const code = this.getAttribute('data-code');
+        if (confirm('Drop this course?')) {
+          db.registrations = db.registrations.filter(r => !(r.studentId === student.id && r.courseCode === code));
+          saveDB();
+          alert('Course dropped');
+          renderMyCourses();
+        }
+      };
+    });
+  }
+
+  renderMyCourses();
 }
 
-/* =========================================================
-   Student — Weekly Schedule (Req 9)
-   ========================================================= */
 function initStudentSchedule() {
-  setupShell('student');
-  const s = getSession();
-  const regs = studentRegs(s.id).map(r => sectionById(r.sectionId)).filter(Boolean);
+  setupTopBar('student');
+  const grid = document.getElementById('scheduleGrid');
+  const myRegs = getStudentRegs(getCurrentStudent().id);
 
-  if (!regs.length) {
-    $('#scheduleGrid').innerHTML = '<div class="empty">No registered courses in your schedule.</div>';
+  if (myRegs.length === 0) {
+    grid.innerHTML = '<div class="empty">No classes scheduled.</div>';
     return;
   }
 
-  $('#scheduleGrid').innerHTML = DAYS.map(day => {
-    const items = regs
-      .filter(x => x.day === day)
-      .sort((a, b) => toMin(a.start) - toMin(b.start))
-      .map(x => {
-        const c = courseByCode(x.courseCode);
-        return `<div class="slot">
-          <b>${esc(c ? c.code : '')}</b>
-          <span>${esc(x.start)} – ${esc(x.end)}</span>
-          <span class="muted">Room ${esc(x.room)}</span>
-        </div>`;
-      }).join('');
-    return `<div class="day-col"><h4>${esc(day)}</h4>${items || '<p class="muted small">No classes</p>'}</div>`;
-  }).join('');
+  let html = '';
+  DAYS.forEach(function(day) {
+    let dayClasses = myRegs.filter(function(r) {
+      const sec = getSectionById(r.sectionId);
+      return sec && sec.day === day;
+    });
+
+    let slotsHtml = '';
+    dayClasses.forEach(function(r) {
+      const sec = getSectionById(r.sectionId);
+      slotsHtml += `
+        <div class="slot">
+          <b>${r.courseCode}</b>
+          <span>${sec.start} - ${sec.end}</span>
+          <span class="muted">Room ${sec.room}</span>
+        </div>
+      `;
+    });
+
+    html += `
+      <div class="day-col">
+        <h4>${day}</h4>
+        ${slotsHtml || '<p class="muted small">No classes</p>'}
+      </div>
+    `;
+  });
+
+  grid.innerHTML = html;
 }
 
-/* =========================================================
-   Student — Tuition (Req 10)
-   ========================================================= */
 function initStudentTuition() {
-  setupShell('student');
-  const st = currentStudent();
-  if (!st) return;
-  $('#tuitionContent').innerHTML = `
-    <div class="status ${st.paid ? 'ok' : 'bad'}">
-      <span class="dot"></span>
-      ${st.paid ? 'PAID — you may register for courses.' : 'UNPAID — registration is blocked.'}
+  setupTopBar('student');
+  const student = getCurrentStudent();
+  const container = document.getElementById('tuitionContent');
+
+  const statusClass = student.paid ? 'ok' : 'bad';
+  const statusText = student.paid ? 'PAID — You can register.' : 'UNPAID — Registration blocked.';
+
+  container.innerHTML = `
+    <div class="status ${statusClass}">
+      <span class="dot"></span> ${statusText}
     </div>
-    <p class="muted small" style="margin-top:14px">
-      Student: <b>${esc(st.name)}</b> (${esc(st.id)}) • Max credits: <b>${st.maxCredits}</b>
-    </p>`;
+    <p class="muted small" style="margin-top:15px">Student: <b>${student.name}</b> (${student.id})</p>
+  `;
 }
 
-/* =========================================================
-   Admin — Courses (Req 16, 22)
-   ========================================================= */
-let editingCourseCode = null;
-
+// =======================================================
+// 10. صفحات الأدمن
+// =======================================================
 function initAdminCourses() {
-  setupShell('admin');
+  setupTopBar('admin');
+  const form = document.getElementById('courseForm');
+  const tbody = document.getElementById('courseRows');
+  let editMode = false;
 
-  const renderTable = () => {
-    $('#courseRows').innerHTML = db.courses.map(c => `<tr>
-      <td><b>${esc(c.code)}</b></td>
-      <td>${esc(c.name)}</td>
-      <td>${c.credits}</td>
-      <td>${esc(c.prereq || '—')}</td>
-      <td>${db.sections.filter(s => s.courseCode === c.code).length}</td>
-      <td>
-        <button class="btn small" data-edit="${esc(c.code)}">Edit</button>
-        <button class="btn small danger" data-del="${esc(c.code)}">Delete</button>
-      </td>
-    </tr>`).join('') || '<tr><td colspan="6" class="muted">No courses.</td></tr>';
+  function renderCoursesTable() {
+    let html = '';
+    db.courses.forEach(function(c) {
+      const sectionsCount = db.sections.filter(s => s.courseCode === c.code).length;
+      html += `
+        <tr>
+          <td><b>${c.code}</b></td>
+          <td>${c.name}</td>
+          <td>${c.credits}</td>
+          <td>${c.prereq || '—'}</td>
+          <td>${sectionsCount}</td>
+          <td>
+            <button class="btn small edit-btn" data-code="${c.code}">Edit</button>
+            <button class="btn small danger del-btn" data-code="${c.code}">Delete</button>
+          </td>
+        </tr>
+      `;
+    });
+    tbody.innerHTML = html || '<tr><td colspan="6">No courses.</td></tr>';
 
-    document.querySelectorAll('[data-edit]').forEach(b => {
-      b.onclick = () => {
-        editingCourseCode = b.dataset.edit;
-        const c = courseByCode(editingCourseCode);
-        $('#cCode').value = c.code;
-        $('#cCode').readOnly = true;
-        $('#cName').value = c.name;
-        $('#cCredits').value = c.credits;
-        $('#cPrereq').value = c.prereq || '';
-        $('#courseFormTitle').textContent = 'Edit Course: ' + c.code;
-        $('#courseSubmitBtn').textContent = 'Update Course';
-        $('#cancelEditBtn').classList.remove('hidden');
+    tbody.querySelectorAll('.edit-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const course = getCourseByCode(this.getAttribute('data-code'));
+        document.getElementById('cCode').value = course.code;
+        document.getElementById('cCode').readOnly = true;
+        document.getElementById('cName').value = course.name;
+        document.getElementById('cCredits').value = course.credits;
+        document.getElementById('cPrereq').value = course.prereq || '';
+        
+        document.getElementById('courseFormTitle').textContent = 'Edit Course: ' + course.code;
+        document.getElementById('courseSubmitBtn').textContent = 'Update Course';
+        document.getElementById('cancelEditBtn').classList.remove('hidden');
+        editMode = true;
       };
     });
 
-    document.querySelectorAll('[data-del]').forEach(b => {
-      b.onclick = () => {
-        if (!confirm(`Delete course ${b.dataset.del}?`)) return;
-        db.courses = db.courses.filter(c => c.code !== b.dataset.del);
-        db.sections = db.sections.filter(s => s.courseCode !== b.dataset.del);
-        db.registrations = db.registrations.filter(r => r.courseCode !== b.dataset.del);
-        saveDB();
-        toast('✅ Course deleted.', 'success');
-        renderTable();
-        renderPrereqOptions();
+    tbody.querySelectorAll('.del-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const code = this.getAttribute('data-code');
+        if (confirm('Delete course ' + code + '?')) {
+          db.courses = db.courses.filter(c => c.code !== code);
+          db.sections = db.sections.filter(s => s.courseCode !== code);
+          db.registrations = db.registrations.filter(r => r.courseCode !== code);
+          saveDB();
+          renderCoursesTable();
+          alert('Course deleted');
+        }
       };
     });
-  };
+  }
 
-  const renderPrereqOptions = () => {
-    const current = $('#cPrereq').value;
-    $('#cPrereq').innerHTML = '<option value="">None</option>' + db.courses
-      .filter(c => c.code !== editingCourseCode)
-      .map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.name)}</option>`)
-      .join('');
-    if (current) $('#cPrereq').value = current;
-  };
+  if (form) {
+    form.onsubmit = function(e) {
+      e.preventDefault();
+      const code = document.getElementById('cCode').value.trim().toUpperCase();
+      const name = document.getElementById('cName').value.trim();
+      const credits = Number(document.getElementById('cCredits').value);
+      const prereq = document.getElementById('cPrereq').value || null;
 
-  $('#courseForm').onsubmit = e => {
-    e.preventDefault();
-    const name = $('#cName').value.trim();
-    const credits = Number($('#cCredits').value);
-    const prereq = $('#cPrereq').value || null;
-
-    if (editingCourseCode) {
-      const c = courseByCode(editingCourseCode);
-      c.name = name; c.credits = credits; c.prereq = prereq;
-      editingCourseCode = null;
-      $('#cCode').readOnly = false;
-      $('#courseFormTitle').textContent = 'Add New Course';
-      $('#courseSubmitBtn').textContent = 'Add Course';
-      $('#cancelEditBtn').classList.add('hidden');
+      if (editMode) {
+        const course = getCourseByCode(code);
+        course.name = name;
+        course.credits = credits;
+        course.prereq = prereq;
+        alert('Course updated');
+        resetCourseForm();
+      } else {
+        if (getCourseByCode(code)) return alert('Code exists');
+        db.courses.push({ code: code, name: name, credits: credits, prereq: prereq });
+        alert('Course added');
+        form.reset();
+      }
       saveDB();
-      toast('✅ Course updated.', 'success');
-    } else {
-      const code = $('#cCode').value.trim().toUpperCase();
-      if (!code) return toast('❌ Course code required.', 'error');
-      if (courseByCode(code)) return toast('❌ Course code already exists.', 'error');
-      db.courses.push({ code, name, credits, prereq });
-      saveDB();
-      toast('✅ Course added.', 'success');
-    }
+      renderCoursesTable();
+    };
+  }
 
-    e.target.reset();
-    renderTable();
-    renderPrereqOptions();
-  };
+  function resetCourseForm() {
+    form.reset();
+    document.getElementById('cCode').readOnly = false;
+    document.getElementById('courseFormTitle').textContent = 'Add New Course';
+    document.getElementById('courseSubmitBtn').textContent = 'Add Course';
+    document.getElementById('cancelEditBtn').classList.add('hidden');
+    editMode = false;
+  }
 
-  $('#cancelEditBtn').onclick = () => {
-    editingCourseCode = null;
-    $('#courseForm').reset();
-    $('#cCode').readOnly = false;
-    $('#courseFormTitle').textContent = 'Add New Course';
-    $('#courseSubmitBtn').textContent = 'Add Course';
-    $('#cancelEditBtn').classList.add('hidden');
-  };
+  const cancelBtn = document.getElementById('cancelEditBtn');
+  if (cancelBtn) cancelBtn.onclick = resetCourseForm;
 
-  renderPrereqOptions();
-  renderTable();
+  renderCoursesTable();
 }
 
-/* =========================================================
-   Admin — Sections (Req 18, 19)
-   ========================================================= */
 function initAdminSections() {
-  setupShell('admin');
-  let editingSectionId = null;
+  setupTopBar('admin');
+  const form = document.getElementById('sectionForm');
+  const tbody = document.getElementById('sectionRows');
+  let editMode = false;
 
-  const populateCourses = () => {
-    $('#sCourse').innerHTML = db.courses.map(c =>
-      `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.name)}</option>`).join('') ||
-      '<option value="">No courses</option>';
-  };
+  const selectCourse = document.getElementById('sCourse');
+  let optionsHtml = '';
+  db.courses.forEach(c => { optionsHtml += `<option value="${c.code}">${c.code} - ${c.name}</option>`; });
+  selectCourse.innerHTML = optionsHtml;
 
-  const resetForm = () => {
-    editingSectionId = null;
-    $('#sectionForm').reset();
-    $('#sectionSubmitBtn').textContent = 'Add Section';
-    $('#cancelSectionEdit').classList.add('hidden');
-  };
+  function renderSectionsTable() {
+    let html = '';
+    db.sections.forEach(function(s) {
+      html += `
+        <tr>
+          <td><b>${s.id}</b></td>
+          <td>${s.courseCode}</td>
+          <td>${s.day}</td>
+          <td>${s.start} - ${s.end}</td>
+          <td>${s.room}</td>
+          <td>${getEnrolledCount(s.id)} / ${s.capacity}</td>
+          <td>
+            <button class="btn small edit-sec-btn" data-id="${s.id}">Edit</button>
+            <button class="btn small danger del-sec-btn" data-id="${s.id}">Delete</button>
+          </td>
+        </tr>
+      `;
+    });
+    tbody.innerHTML = html || '<tr><td colspan="7">No sections.</td></tr>';
 
-  const renderTable = () => {
-    $('#sectionRows').innerHTML = db.sections.map(s => {
-      const c = courseByCode(s.courseCode);
-      const taken = enrolledCount(s.id);
-      return `<tr>
-        <td><b>${esc(s.id)}</b></td>
-        <td>${esc(s.courseCode)} — ${esc(c ? c.name : '')}</td>
-        <td>${esc(s.day)}</td>
-        <td>${esc(s.start)} – ${esc(s.end)}</td>
-        <td>${esc(s.room)}</td>
-        <td>${taken} / ${s.capacity}</td>
-        <td>
-          <input class="mini-input" type="number" min="1" value="${s.capacity}" data-capacity="${esc(s.id)}">
-          <button class="btn small" data-save-cap="${esc(s.id)}">Save</button>
-        </td>
-        <td>
-          <button class="btn small" data-edit="${esc(s.id)}">Edit</button>
-          <button class="btn small danger" data-del="${esc(s.id)}">Delete</button>
-        </td>
-      </tr>`;
-    }).join('') || '<tr><td colspan="8" class="muted">No sections.</td></tr>';
+    tbody.querySelectorAll('.edit-sec-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const sec = getSectionById(this.getAttribute('data-id'));
+        selectCourse.value = sec.courseCode;
+        document.getElementById('sDay').value = sec.day;
+        document.getElementById('sStart').value = sec.start;
+        document.getElementById('sEnd').value = sec.end;
+        document.getElementById('sRoom').value = sec.room;
+        document.getElementById('sCap').value = sec.capacity;
 
-    document.querySelectorAll('[data-save-cap]').forEach(b => {
-      b.onclick = () => {
-        const id = b.dataset.saveCap;
-        const val = Number(document.querySelector(`[data-capacity="${id}"]`).value);
-        if (!val || val < 1) return toast('❌ Capacity must be ≥ 1.', 'error');
-        if (val < enrolledCount(id)) return toast('❌ Capacity < enrolled students.', 'error');
-        sectionById(id).capacity = val;
-        saveDB();
-        toast('✅ Capacity updated.', 'success');
-        renderTable();
+        document.getElementById('sectionSubmitBtn').textContent = 'Update Section';
+        document.getElementById('cancelSectionEdit').classList.remove('hidden');
+        window.scrollTo(0,0);
+        editMode = true;
+        form.setAttribute('data-edit-id', sec.id);
       };
     });
 
-    document.querySelectorAll('[data-edit]').forEach(b => {
-      b.onclick = () => {
-        const s = sectionById(b.dataset.edit);
-        editingSectionId = s.id;
-        $('#sCourse').value = s.courseCode;
-        $('#sDay').value = s.day;
-        $('#sStart').value = s.start;
-        $('#sEnd').value = s.end;
-        $('#sRoom').value = s.room;
-        $('#sCap').value = s.capacity;
-        $('#sectionSubmitBtn').textContent = 'Update Section';
-        $('#cancelSectionEdit').classList.remove('hidden');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+    tbody.querySelectorAll('.del-sec-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const id = this.getAttribute('data-id');
+        if (confirm('Delete section?')) {
+          db.sections = db.sections.filter(s => s.id !== id);
+          db.registrations = db.registrations.filter(r => r.sectionId !== id);
+          saveDB();
+          renderSectionsTable();
+          alert('Section deleted');
+        }
       };
     });
+  }
 
-    document.querySelectorAll('[data-del]').forEach(b => {
-      b.onclick = () => {
-        if (!confirm(`Delete section ${b.dataset.del}?`)) return;
-        db.sections = db.sections.filter(s => s.id !== b.dataset.del);
-        db.registrations = db.registrations.filter(r => r.sectionId !== b.dataset.del);
-        saveDB();
-        toast('✅ Section deleted.', 'success');
-        renderTable();
-      };
-    });
-  };
+  if (form) {
+    form.onsubmit = function(e) {
+      e.preventDefault();
+      const courseCode = selectCourse.value;
+      const day = document.getElementById('sDay').value;
+      const start = document.getElementById('sStart').value;
+      const end = document.getElementById('sEnd').value;
+      const room = document.getElementById('sRoom').value.trim();
+      const capacity = Number(document.getElementById('sCap').value);
 
-  $('#sectionForm').onsubmit = e => {
-    e.preventDefault();
-    const courseCode = $('#sCourse').value;
-    const day = $('#sDay').value;
-    const start = $('#sStart').value;
-    const end = $('#sEnd').value;
-    const room = $('#sRoom').value.trim();
-    const capacity = Number($('#sCap').value);
-
-    if (!courseCode) return toast('❌ Add a course first.', 'error');
-    if (toMin(end) <= toMin(start)) return toast('❌ End must be after start.', 'error');
-    if (capacity < 1) return toast('❌ Capacity must be ≥ 1.', 'error');
-
-    if (editingSectionId) {
-      if (capacity < enrolledCount(editingSectionId))
-        return toast('❌ Capacity < enrolled students.', 'error');
-      const s = sectionById(editingSectionId);
-      Object.assign(s, { courseCode, day, start, end, room, capacity });
+      if (editMode) {
+        const sec = getSectionById(form.getAttribute('data-edit-id'));
+        sec.courseCode = courseCode;
+        sec.day = day; sec.start = start; sec.end = end; sec.room = room; sec.capacity = capacity;
+        alert('Section updated');
+        resetSecForm();
+      } else {
+        const newId = 'SEC-' + (db.sections.length + 1);
+        db.sections.push({ id: newId, courseCode, day, start, end, room, capacity });
+        alert('Section added');
+        form.reset();
+      }
       saveDB();
-      toast(`✅ Section ${editingSectionId} updated.`, 'success');
-      resetForm();
-    } else {
-      const nums = db.sections.map(x => Number(x.id.split('-')[1]) || 0);
-      const id = 'SEC-' + (Math.max(0, ...nums) + 1);
-      db.sections.push({ id, courseCode, day, start, end, room, capacity });
-      saveDB();
-      toast(`✅ Section ${id} added.`, 'success');
-      e.target.reset();
-    }
-    renderTable();
-  };
+      renderSectionsTable();
+    };
+  }
 
-  $('#cancelSectionEdit').onclick = resetForm;
-  populateCourses();
-  renderTable();
+  function resetSecForm() {
+    form.reset();
+    document.getElementById('sectionSubmitBtn').textContent = 'Add Section';
+    document.getElementById('cancelSectionEdit').classList.add('hidden');
+    editMode = false;
+    form.removeAttribute('data-edit-id');
+  }
+
+  const cancelSecBtn = document.getElementById('cancelSectionEdit');
+  if (cancelSecBtn) cancelSecBtn.onclick = resetSecForm;
+
+  renderSectionsTable();
 }
 
-/* =========================================================
-   Admin — Students (Req 17, 21, 22)
-   ========================================================= */
 function initAdminStudents() {
-  setupShell('admin');
+  setupTopBar('admin');
+  const form = document.getElementById('studentForm');
+  const tbody = document.getElementById('studentRows');
 
-  const renderTable = () => {
-    $('#studentRows').innerHTML = db.students.map(st => `<tr>
-      <td><b>${esc(st.id)}</b></td>
-      <td>${esc(st.name)}</td>
-      <td>${st.paid ? '<span class="badge ok">Paid</span>' : '<span class="badge danger">Unpaid</span>'}</td>
-      <td>
-        <input class="mini-input" type="number" min="1" value="${st.maxCredits}" data-max="${esc(st.id)}">
-        <button class="btn small" data-save-max="${esc(st.id)}">Save</button>
-      </td>
-      <td>${studentCredits(st.id)} / ${st.maxCredits}</td>
-      <td>${studentRegs(st.id).length}</td>
-      <td>
-        <button class="btn small" data-toggle="${esc(st.id)}">${st.paid ? 'Set Unpaid' : 'Set Paid'}</button>
-        <button class="btn small danger" data-del="${esc(st.id)}">Delete</button>
-      </td>
-    </tr>`).join('') || '<tr><td colspan="7" class="muted">No students.</td></tr>';
+  function renderStudentsTable() {
+    let html = '';
+    db.students.forEach(function(st) {
+      const isPaid = st.paid ? '<span class="badge ok">Paid</span>' : '<span class="badge danger">Unpaid</span>';
+      html += `
+        <tr>
+          <td><b>${st.id}</b></td>
+          <td>${st.name}</td>
+          <td>${isPaid}</td>
+          <td>
+            <input type="number" class="mini-input" value="${st.maxCredits}" id="max-${st.id}" style="width:50px">
+            <button class="btn small save-max-btn" data-id="${st.id}">Save</button>
+          </td>
+          <td>${getStudentCredits(st.id)}</td>
+          <td>
+            <button class="btn small toggle-paid-btn" data-id="${st.id}">${st.paid ? 'Set Unpaid' : 'Set Paid'}</button>
+            <button class="btn small danger del-st-btn" data-id="${st.id}">Delete</button>
+          </td>
+        </tr>
+      `;
+    });
+    tbody.innerHTML = html || '<tr><td colspan="6">No students.</td></tr>';
 
-    document.querySelectorAll('[data-toggle]').forEach(b => {
-      b.onclick = () => {
-        const st = db.students.find(s => s.id === b.dataset.toggle);
-        st.paid = !st.paid;
+    tbody.querySelectorAll('.toggle-paid-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const student = db.students.find(s => s.id === this.getAttribute('data-id'));
+        student.paid = !student.paid;
         saveDB();
-        toast(`✅ ${st.name}: ${st.paid ? 'PAID' : 'UNPAID'}`, 'success');
-        renderTable();
+        renderStudentsTable();
+        alert('Tuition status updated');
       };
     });
 
-    document.querySelectorAll('[data-save-max]').forEach(b => {
-      b.onclick = () => {
-        const id = b.dataset.saveMax;
-        const val = Number(document.querySelector(`[data-max="${id}"]`).value);
-        if (!val || val < 1) return toast('❌ Must be ≥ 1.', 'error');
-        if (val < studentCredits(id)) return toast('❌ Less than current credits.', 'error');
-        db.students.find(s => s.id === id).maxCredits = val;
-        saveDB();
-        toast('✅ Max credits updated.', 'success');
-        renderTable();
+    tbody.querySelectorAll('.save-max-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const id = this.getAttribute('data-id');
+        const val = Number(document.getElementById('max-' + id).value);
+        if (val >= 1) {
+          db.students.find(s => s.id === id).maxCredits = val;
+          saveDB();
+          alert('Credits updated');
+        } else {
+          alert('Must be >= 1');
+        }
       };
     });
 
-    document.querySelectorAll('[data-del]').forEach(b => {
-      b.onclick = () => {
-        const st = db.students.find(s => s.id === b.dataset.del);
-        if (!confirm(`Delete ${st.name} (${st.id})?`)) return;
-        db.students = db.students.filter(s => s.id !== b.dataset.del);
-        db.registrations = db.registrations.filter(r => r.studentId !== b.dataset.del);
-        saveDB();
-        toast('✅ Student deleted.', 'success');
-        renderTable();
+    tbody.querySelectorAll('.del-st-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const id = this.getAttribute('data-id');
+        if (confirm('Delete student ' + id + '?')) {
+          db.students = db.students.filter(s => s.id !== id);
+          db.registrations = db.registrations.filter(r => r.studentId !== id);
+          saveDB();
+          renderStudentsTable();
+          alert('Student deleted');
+        }
       };
     });
-  };
+  }
 
-  $('#studentForm').onsubmit = e => {
-    e.preventDefault();
-    const id = $('#stId').value.trim();
-    const name = $('#stName').value.trim();
-    const pass = $('#stPass').value.trim();
-    const max = Number($('#stMax').value);
+  if (form) {
+    form.onsubmit = function(e) {
+      e.preventDefault();
+      const id = document.getElementById('stId').value.trim();
+      const name = document.getElementById('stName').value.trim();
+      const pass = document.getElementById('stPass').value;
+      const max = Number(document.getElementById('stMax').value);
 
-    if (!id || !name || !pass) return toast('❌ Fill all fields.', 'error');
-    if (db.students.some(s => s.id === id)) return toast('❌ ID already exists.', 'error');
-    if (max < 1) return toast('❌ Max credits must be ≥ 1.', 'error');
+      if (db.students.some(s => s.id === id)) return alert('ID already exists');
+      
+      db.students.push({ id, name, password: pass, paid: false, maxCredits: max, completed: [] });
+      saveDB();
+      alert('Student added');
+      form.reset();
+      renderStudentsTable();
+    };
+  }
 
-    db.students.push({ id, name, password: pass, paid: false, maxCredits: max, completed: [] });
-    saveDB();
-    toast('✅ Student added.', 'success');
-    e.target.reset();
-    renderTable();
-  };
-
-  renderTable();
+  renderStudentsTable();
 }
 
-/* =========================================================
-   Admin — Registrations (Req 20)
-   ========================================================= */
 function initAdminRegs() {
-  setupShell('admin');
+  setupTopBar('admin');
+  const tbody = document.getElementById('regRows');
+  let html = '';
 
-  $('#regRows').innerHTML = db.registrations.map((r, i) => {
-    const st = db.students.find(s => s.id === r.studentId);
-    const c = courseByCode(r.courseCode);
-    const s = sectionById(r.sectionId);
-    return `<tr>
-      <td><b>${esc(r.studentId)}</b></td>
-      <td>${esc(st ? st.name : '—')}</td>
-      <td>${esc(r.courseCode)}</td>
-      <td>${esc(c ? c.name : '—')}</td>
-      <td>${esc(r.sectionId)}</td>
-      <td>${s ? `${esc(s.day)} ${esc(s.start)} – ${esc(s.end)}` : '—'}</td>
-      <td>${esc(s ? s.room : '—')}</td>
-      <td>${st ? (st.paid ? '<span class="badge ok">Paid</span>' : '<span class="badge danger">Unpaid</span>') : ''}</td>
-      <td><button class="btn small danger" data-del-reg="${i}">Remove</button></td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="9" class="muted">No registrations.</td></tr>';
+  db.registrations.forEach(function(r, index) {
+    const student = db.students.find(s => s.id === r.studentId);
+    const course = getCourseByCode(r.courseCode);
+    const section = getSectionById(r.sectionId);
 
-  document.querySelectorAll('[data-del-reg]').forEach(b => {
-    b.onclick = () => {
-      if (!confirm('Remove this registration?')) return;
-      db.registrations.splice(Number(b.dataset.delReg), 1);
-      saveDB();
-      toast('✅ Registration removed.', 'success');
-      initAdminRegs();
+    html += `
+      <tr>
+        <td><b>${r.studentId}</b></td>
+        <td>${student ? student.name : 'Unknown'}</td>
+        <td>${r.courseCode}</td>
+        <td>${course ? course.name : 'Unknown'}</td>
+        <td>${r.sectionId}</td>
+        <td>${section ? section.day + ' ' + section.start : '—'}</td>
+        <td><button class="btn small danger del-reg-btn" data-index="${index}">Remove</button></td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html || '<tr><td colspan="7">No registrations.</td></tr>';
+
+  tbody.querySelectorAll('.del-reg-btn').forEach(function(btn) {
+    btn.onclick = function() {
+      const idx = Number(this.getAttribute('data-index'));
+      if (confirm('Remove this registration?')) {
+        db.registrations.splice(idx, 1);
+        saveDB();
+        initAdminRegs();
+        alert('Removed');
+      }
     };
   });
 }
 
-/* =========================================================
-   Admin — Manage Admins (NEW)
-   ========================================================= */
 function initAdminManagement() {
-  setupShell('admin');
-  const self = getSession().id;
+  setupTopBar('admin');
+  const form = document.getElementById('adminForm');
+  const tbody = document.getElementById('adminRows');
+  const session = getSession();
 
-  const renderTable = () => {
-    $('#adminRows').innerHTML = db.admins.map(a => `
-      <tr>
-        <td>
-          <b>${esc(a.username)}</b>
-          ${a.username === self ? ' <span class="badge ok">You</span>' : ''}
-        </td>
-        <td class="muted">${'•'.repeat(Math.max(4, a.password.length))}</td>
-        <td>
-          ${a.username === self
-            ? '<span class="muted small">Current session</span>'
-            : `<button class="btn small danger" data-del="${esc(a.username)}">Delete</button>`}
-        </td>
-      </tr>
-    `).join('') || '<tr><td colspan="3" class="muted">No administrators.</td></tr>';
+  function renderAdmins() {
+    let html = '';
+    db.admins.forEach(function(a) {
+      const isMe = a.username === session.id;
+      html += `
+        <tr>
+          <td><b>${a.username}</b> ${isMe ? '<span class="badge ok">You</span>' : ''}</td>
+          <td class="muted">******</td>
+          <td>
+            ${isMe ? '<span class="muted small">Current</span>' : `<button class="btn small danger del-admin-btn" data-user="${a.username}">Delete</button>`}
+          </td>
+        </tr>
+      `;
+    });
+    tbody.innerHTML = html;
 
-    document.querySelectorAll('[data-del]').forEach(b => {
-      b.onclick = () => {
-        const username = b.dataset.del;
-        if (db.admins.length <= 1)
-          return toast('❌ Cannot delete the last administrator.', 'error');
-        if (!confirm(`Delete administrator "${username}"?`)) return;
-        db.admins = db.admins.filter(a => a.username !== username);
-        saveDB();
-        toast(`✅ Administrator "${username}" deleted.`, 'success');
-        renderTable();
+    tbody.querySelectorAll('.del-admin-btn').forEach(function(btn) {
+      btn.onclick = function() {
+        const user = this.getAttribute('data-user');
+        if (db.admins.length <= 1) return alert('Cannot delete last admin');
+        if (confirm('Delete admin?')) {
+          db.admins = db.admins.filter(a => a.username !== user);
+          saveDB();
+          renderAdmins();
+          alert('Admin deleted');
+        }
       };
     });
-  };
+  }
 
-  $('#adminForm').onsubmit = e => {
-    e.preventDefault();
-    const username = $('#aUser').value.trim();
-    const password = $('#aPass').value;
-    const confirmPw = $('#aPass2').value;
+  if (form) {
+    form.onsubmit = function(e) {
+      e.preventDefault();
+      const user = document.getElementById('aUser').value.trim();
+      const pass = document.getElementById('aPass').value;
+      const pass2 = document.getElementById('aPass2').value;
 
-    if (username.length < 3)
-      return toast('❌ Username must be at least 3 characters.', 'error');
-    if (password.length < 4)
-      return toast('❌ Password must be at least 4 characters.', 'error');
-    if (password !== confirmPw)
-      return toast('❌ Passwords do not match.', 'error');
-    if (db.admins.some(a => a.username === username))
-      return toast('❌ This username already exists.', 'error');
+      if (pass !== pass2) return alert('Passwords do not match');
+      if (db.admins.some(a => a.username === user)) return alert('Username exists');
 
-    db.admins.push({ username, password });
-    saveDB();
-    toast(`✅ Administrator "${username}" added.`, 'success');
-    e.target.reset();
-    renderTable();
-  };
+      db.admins.push({ username: user, password: pass });
+      saveDB();
+      alert('Admin added');
+      form.reset();
+      renderAdmins();
+    };
+  }
 
-  renderTable();
+  renderAdmins();
 }
 
-/* =========================================================
-   Router
-   ========================================================= */
-window.addEventListener('DOMContentLoaded', () => {
-  if (!checkCompatibility()) return;
-
-  injectFooter();
-  setupSessionGuards();
-
+// =======================================================
+// 11. تشغيل النظام (Router)
+// =======================================================
+window.addEventListener('DOMContentLoaded', function() {
   loadDB();
-  const page = document.body.dataset.page;
+  setupFooter();
+  
+  setInterval(function() {
+    const s = sessionStorage.getItem(SESSION_KEY);
+    if (s) {
+      const data = JSON.parse(s);
+      if (Date.now() - data.lastActivity > SESSION_TIMEOUT) {
+        sessionStorage.removeItem(SESSION_KEY);
+        if (window.location.pathname.indexOf('index.html') === -1) {
+          alert('Session expired. Please login again.');
+          window.location.href = 'index.html';
+        }
+      }
+    }
+  }, 30000);
+
+  const page = document.body.getAttribute('data-page');
 
   if (page === 'login') return initLogin();
   if (page === 'register') return initRegister();
 
-  const role = page.startsWith('student') ? 'student' : 'admin';
-  const s = requireRole(role);
-  if (!s) return;
+  const role = page.indexOf('student') === 0 ? 'student' : 'admin';
+  if (!checkAccess(role)) return;
 
   if (page === 'student-courses') initStudentCourses();
   else if (page === 'student-my-courses') initStudentMyCourses();
   else if (page === 'student-schedule') initStudentSchedule();
   else if (page === 'student-tuition') initStudentTuition();
+  
   else if (page === 'admin-courses') initAdminCourses();
   else if (page === 'admin-sections') initAdminSections();
   else if (page === 'admin-students') initAdminStudents();
