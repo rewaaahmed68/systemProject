@@ -1,5 +1,5 @@
 
-/* ==================== Base ==================== */
+/*  Base  */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -17,7 +17,7 @@ body {
 .muted  { color: #64748b; }
 .small  { font-size: 12.5px; }
 
-/* ==================== Login ==================== */
+/*  Login  */
 #loginView {
   min-height: 100vh;
   display: flex;
@@ -86,7 +86,7 @@ body {
   border-radius: 8px;
 }
 
-/* ==================== Forms ==================== */
+/*  Forms  */
 label {
   display: block;
   font-size: 13px;
@@ -125,7 +125,7 @@ input[readonly] {
   font-size: 13px;
 }
 
-/* ==================== Buttons ==================== */
+/*  Buttons  */
 .btn {
   border: 1px solid #cbd5e1;
   background: #fff;
@@ -172,7 +172,7 @@ input[readonly] {
   margin-top: 6px;
 }
 
-/* ==================== Layout ==================== */
+/* Layout  */
 .topbar {
   background: #1e40af;
   color: #fff;
@@ -228,7 +228,7 @@ main {
   margin: 0 auto;
 }
 
-/* ==================== Cards & Tables ==================== */
+/*  Cards & Tables  */
 .card {
   background: #fff;
   border-radius: 14px;
@@ -282,7 +282,7 @@ main {
 .table tr:last-child td { border-bottom: 0; }
 .table tbody tr:hover { background: #f8fafc; }
 
-/* ==================== Misc ==================== */
+/*  Misc  */
 .badge {
   display: inline-block;
   padding: 2px 9px;
@@ -407,7 +407,7 @@ main {
   flex-shrink: 0;
 }
 
-/* ==================== Toast ==================== */
+/*  Toast  */
 #toast {
   position: fixed;
   top: 20px;
@@ -435,9 +435,7 @@ main {
 #toast.success { background: #15803d; }
 #toast.error   { background: #b91c1c; }
 
-/* =========================================================
-   NFR 1: Usability — accessible focus & loading states
-   ========================================================= */
+/*  NFR 1: Usability — accessible focus & loading states */
 :focus-visible {
   outline: 3px solid #93c5fd;
   outline-offset: 2px;
@@ -484,9 +482,7 @@ input:invalid:not(:placeholder-shown) {
   background: #fef2f2;
 }
 
-/* =========================================================
-   NFR 2 & 5: App footer with perf indicator + version
-   ========================================================= */
+/*  NFR 2 & 5: App footer with perf indicator + version */
 .app-footer {
   text-align: center;
   padding: 16px 24px;
@@ -500,9 +496,7 @@ input:invalid:not(:placeholder-shown) {
   font-weight: 700;
 }
 
-/* =========================================================
-   Accessibility: reduce motion for users who prefer it
-   ========================================================= */
+/* Accessibility: reduce motion for users who prefer it */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
@@ -510,9 +504,7 @@ input:invalid:not(:placeholder-shown) {
   }
 }
 
-/* =========================================================
-   Responsive tweaks (mobile-friendly)
-   ========================================================= */
+/*  Responsive tweaks (mobile-friendly) */
 @media (max-width: 640px) {
   main { padding: 16px; }
   .topbar { padding: 12px 16px; }
