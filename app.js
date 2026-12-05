@@ -1,17 +1,12 @@
-// =======================================================
-// 1. الإعدادات الأساسية والمتغيرات العامة
-// =======================================================
 const DB_KEY = 'scrs_db_v1';
 const SESSION_KEY = 'scrs_session';
-const SESSION_TIMEOUT = 15 * 60 * 1000; // 15 دقيقة
+const SESSION_TIMEOUT = 15 * 60 * 1000; 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Saturday'];
 
 const pageLoadStartTime = performance.now();
 let db = null;
 
-// =======================================================
 // 2. دوال مساعدة (Helpers)
-// =======================================================
 function timeToMinutes(timeStr) {
   const parts = timeStr.split(':');
   return Number(parts[0]) * 60 + Number(parts[1]);
@@ -51,9 +46,7 @@ function getStudentCredits(studentId) {
   return total;
 }
 
-// =======================================================
 // 3. الداتا بيز (التخزين المحلي)
-// =======================================================
 function getDefaultData() {
   return {
     admins: [{ username: 'admin', password: 'admin123' }],
@@ -98,9 +91,7 @@ function saveDB() {
   localStorage.setItem(DB_KEY, JSON.stringify(db));
 }
 
-// =======================================================
 // 4. إدارة الجلسة (Session)
-// =======================================================
 function getSession() {
   const s = sessionStorage.getItem(SESSION_KEY);
   if (!s) return null;
@@ -142,9 +133,7 @@ function checkAccess(requiredRole) {
   return session;
 }
 
-// =======================================================
 // 5. التذييل (Footer) والأداء
-// =======================================================
 function setupFooter() {
   const footer = document.createElement('footer');
   footer.className = 'app-footer';
@@ -166,9 +155,7 @@ function reportPerformance() {
   }
 }
 
-// =======================================================
 // 6. شريط التنقل العلوي (Topbar)
-// =======================================================
 function setupTopBar(role) {
   const whoami = document.getElementById('whoami');
   if (whoami) {
@@ -191,9 +178,7 @@ function setupTopBar(role) {
   }
 }
 
-// =======================================================
 // 7. تسجيل الدخول والتسجيل
-// =======================================================
 function initLogin() {
   let currentRole = 'student';
 
@@ -260,9 +245,7 @@ function initRegister() {
   };
 }
 
-// =======================================================
 // 8. دوال التحقق من التسجيل
-// =======================================================
 function validateRegistration(student, course, section) {
   if (!student.paid) return { ok: false, msg: '❌ Registration blocked: unpaid tuition fees.' };
   
@@ -290,9 +273,7 @@ function validateRegistration(student, course, section) {
   return { ok: true, msg: '' };
 }
 
-// =======================================================
 // 9. صفحات الطالب
-// =======================================================
 function initStudentCourses() {
   setupTopBar('student');
   const courseListDiv = document.getElementById('courseList');
@@ -477,9 +458,7 @@ function initStudentTuition() {
   `;
 }
 
-// =======================================================
 // 10. صفحات الأدمن
-// =======================================================
 function initAdminCourses() {
   setupTopBar('admin');
   const form = document.getElementById('courseForm');
@@ -864,9 +843,7 @@ function initAdminManagement() {
   renderAdmins();
 }
 
-// =======================================================
 // 11. تشغيل النظام (Router)
-// =======================================================
 window.addEventListener('DOMContentLoaded', function() {
   loadDB();
   setupFooter();
